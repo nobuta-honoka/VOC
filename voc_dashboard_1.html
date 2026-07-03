@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VOC分析ダッシュボード</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; background: #f8f9fa; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .card { background: #fff; border-radius: 16px; box-shadow: 0 2px 20px rgba(0,0,0,0.08); padding: 32px; width: 100%; max-width: 560px; }
+  h1 { font-size: 20px; font-weight: 700; color: #0f172a; margin-bottom: 6px; }
+  .subtitle { font-size: 13px; color: #64748b; margin-bottom: 24px; line-height: 1.6; }
+  .token-section { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 20px; }
+  .token-label { font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+  .token-input-row { display: flex; gap: 8px; }
+  .token-input { flex: 1; padding: 9px 12px; border: 1px solid #e2e8f0; border-radius: 7px; font-size: 13px; font-family: monospace; color: #0f172a; outline: none; transition: border-color .15s; }
+  .token-input:focus { border-color: #94a3b8; }
+  .token-toggle { padding: 9px 12px; border: 1px solid #e2e8f0; border-radius: 7px; background: #fff; cursor: pointer; font-size: 13px; color: #64748b; }
+  .token-hint { font-size: 11px; color: #94a3b8; margin-top: 6px; }
+  .token-hint a { color: #3b82f6; text-decoration: none; }
+  .remember-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .remember-row input { cursor: pointer; }
+  .remember-row label { font-size: 12px; color: #64748b; cursor: pointer; }
+  .btn { width: 100%; padding: 14px; border-radius: 10px; border: none; background: #0f172a; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; transition: all .15s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+  .btn:disabled { background: #e2e8f0; color: #94a3b8; cursor: not-allowed; transform: none; }
+  .log-box { background: #f6f8fa; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin-top: 20px; font-family: monospace; max-height: 220px; overflow-y: auto; }
+  .log-line { font-size: 12px; margin-bottom: 4px; display: flex; gap: 10px; }
+  .log-time { color: #94a3b8; flex-shrink: 0; }
+  .log-info { color: #64748b; }
+  .log-success { color: #16a34a; }
+  .log-error { color: #dc2626; }
+  .result { margin-top: 20px; border-radius: 10px; padding: 16px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .result-success { background: #f0fdf4; border: 1px solid #86efac; }
+  .result-error { background: #fef2f2; border: 1px solid #fca5a5; }
+  .result-title { font-size: 14px; font-weight: 600; color: #15803d; margin-bottom: 3px; }
+  .result-error .result-title { color: #dc2626; }
+  .result-sub { font-size: 12px; color: #4b5563; }
+  .open-btn { background: #15803d; color: #fff; padding: 9px 16px; border-radius: 7px; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; flex-shrink: 0; }
+  .footer { font-size: 11px; color: #94a3b8; text-align: center; margin-top: 24px; }
+  .spinner { width: 16px; height: 16px; border: 2px solid #94a3b8; border-top-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>📊 VOC分析ダッシュボード</h1>
+  <p class="subtitle">ボタンを押すとMusubu VOCデータベースを読み込み、<br>Notionの分析ページを最新情報で上書き更新します。</p>
+
+  <div class="token-section">
+    <div class="token-label">🔑 Notion APIトークン</div>
+    <div class="token-input-row">
+      <input type="password" id="tokenInput" class="token-input" placeholder="ntn_xxxxxxxxxxxx..." />
+      <button class="token-toggle" onclick="toggleToken()">👁</button>
+    </div>
+    <div class="token-hint">
+      トークンは <a href="https://www.notion.so/profile/integrations" target="_blank">notion.so/profile/integrations</a> で発行できます
+    </div>
+    <div class="remember-row">
+      <input type="checkbox" id="rememberToken" onchange="onRememberChange()" />
+      <label for="rememberToken">このブラウザで記憶する（次回から入力不要）</label>
+    </div>
+  </div>
+
+  <button class="btn" id="runBtn" onclick="run()">
+    <span>🔄</span><span>Notionページを今すぐ更新</span>
+  </button>
+
+  <div id="logBox" class="log-box" style="display:none"></div>
+  <div id="result" style="display:none"></div>
+
+  <p class="footer">対象DB: Musubu VOC　|　Notion API直接接続</p>
+</div>
+
+<script>
+const VOC_DB_ID = "2cd8c82e895580438119ff8a21e495ace";
+const NOTION_VER = "2022-06-28";
+const STORAGE_KEY = "voc_notion_token";
+
+// ページ読み込み時にトークンを復元
+window.onload = () => {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    document.getElementById("tokenInput").value = saved;
+    document.getElementById("rememberToken").checked = true;
+  }
+};
+
+function toggleToken() {
+  const input = document.getElementById("tokenInput");
+  input.type = input.type === "password" ? "text" : "password";
+}
+
+function onRememberChange() {
+  const checked = document.getElementById("rememberToken").checked;
+  const token = document.getElementById("tokenInput").value;
+  if (checked && token) {
+    localStorage.setItem(STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(STORAGE_KEY);
+  }
+}
+
+function addLog(msg, type = "info") {
+  const logBox = document.getElementById("logBox");
+  const time = new Date().toLocaleTimeString("ja-JP");
+  const line = document.createElement("div");
+  line.className = "log-line";
+  line.innerHTML = `<span class="log-time">${time}</span><span class="log-${type}">${msg}</span>`;
+  logBox.appendChild(line);
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+async function notion(token, method, path, body) {
+  const res = await fetch(`https://api.notion.com${path}`, {
+    method,
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "Notion-Version": NOTION_VER,
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || JSON.stringify(data));
+  return data;
+}
+
+async function analyzeVOC(vocItems) {
+  const summary = vocItems.map(v =>
+    `【${v.title}】種別:${v.type} ステータス:${v.status} 日付:${v.date} チャネル:${v.channel} 関連機能:${v.feature}`
+  ).join("\n");
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-6",
+      max_tokens: 1000,
+      messages: [{
+        role: "user",
+        content: `以下のVOC一覧を分析して、JSONのみで返してください（説明文・バッククォート不要）:
+{"total":件数,"churn_count":失注見送り件数,"themes":[{"name":"テーマ","count":件数,"desc":"説明"}],"top3":[{"rank":1,"title":"タイトル","reason":"理由"}],"features":[{"category":"カテゴリ","items":["機能1","機能2"]}]}
+
+VOCデータ:
+${summary}`
+      }]
+    })
+  });
+  const data = await res.json();
+  const text = (data.content || []).find(b => b.type === "text")?.text || "{}";
+  return JSON.parse(text.replace(/```json|```/g, "").trim());
+}
+
+function buildBlocks(analysis, vocItems, now) {
+  return [
+    { object:"block", type:"callout", callout:{ rich_text:[{type:"text",text:{content:`最終更新: ${now}　|　VOC件数: ${analysis.total}件　|　失注・見送り: ${analysis.churn_count}件（要確認）`}}], icon:{emoji:"🔄"}, color:"blue_background" }},
+    { object:"block", type:"divider", divider:{} },
+    { object:"block", type:"heading_2", heading_2:{ rich_text:[{type:"text",text:{content:"📊 テーマ別 件数分布"}}] }},
+    ...(analysis.themes||[]).map(t => ({ object:"block", type:"bulleted_list_item", bulleted_list_item:{ rich_text:[{type:"text",text:{content:t.name},annotations:{bold:true}},{type:"text",text:{content:`　${t.count}件 — ${t.desc}`}}] }})),
+    { object:"block", type:"divider", divider:{} },
+    { object:"block", type:"heading_2", heading_2:{ rich_text:[{type:"text",text:{content:"🚨 今すぐ着手すべきこと TOP3"}}] }},
+    ...(analysis.top3||[]).map(p => ({ object:"block", type:"numbered_list_item", numbered_list_item:{ rich_text:[{type:"text",text:{content:p.title},annotations:{bold:true}},{type:"text",text:{content:`　${p.reason}`}}] }})),
+    { object:"block", type:"divider", divider:{} },
+    { object:"block", type:"heading_2", heading_2:{ rich_text:[{type:"text",text:{content:"🛠 求められている機能"}}] }},
+    ...(analysis.features||[]).flatMap(f => [
+      { object:"block", type:"heading_3", heading_3:{ rich_text:[{type:"text",text:{content:f.category}}] }},
+      ...(f.items||[]).map(item => ({ object:"block", type:"bulleted_list_item", bulleted_list_item:{ rich_text:[{type:"text",text:{content:item}}] }}))
+    ]),
+    { object:"block", type:"divider", divider:{} },
+    { object:"block", type:"heading_2", heading_2:{ rich_text:[{type:"text",text:{content:"📋 全VOC一覧"}}] }},
+    ...vocItems.slice(0,50).map(v => ({ object:"block", type:"bulleted_list_item", bulleted_list_item:{ rich_text:[
+      {type:"text",text:{content:`[${v.date}] `},annotations:{color:"gray"}},
+      {type:"text",text:{content:v.title},annotations:{bold:!!(v.title?.includes("失注")||v.title?.includes("見送り"))}},
+      {type:"text",text:{content:`　${v.type||""}`},annotations:{color:"gray"}}
+    ]}}))
+  ];
+}
+
+async function run() {
+  const token = document.getElementById("tokenInput").value.trim();
+  if (!token) { alert("Notion APIトークンを入力してください"); return; }
+
+  // 記憶チェックボックスがオンなら保存
+  if (document.getElementById("rememberToken").checked) {
+    localStorage.setItem(STORAGE_KEY, token);
+  }
+
+  const runBtn = document.getElementById("runBtn");
+  const logBox = document.getElementById("logBox");
+  const resultEl = document.getElementById("result");
+
+  runBtn.disabled = true;
+  runBtn.innerHTML = '<div class="spinner"></div><span>更新中...</span>';
+  logBox.innerHTML = "";
+  logBox.style.display = "block";
+  resultEl.style.display = "none";
+
+  try {
+    addLog("Notion VOCデータベースを読み込み中...");
+    const dbRes = await notion(token, "POST", `/v1/databases/${VOC_DB_ID}/query`, {
+      page_size: 100,
+      sorts: [{ property: "作成日", direction: "descending" }]
+    });
+    const vocItems = (dbRes.results || []).map(page => {
+      const p = page.properties || {};
+      return {
+        title: (p["タイトル"]?.title || []).map(t => t.plain_text).join(""),
+        type: (p["VOC種別"]?.multi_select || []).map(s => s.name).join("・"),
+        status: p["ステータス"]?.select?.name || "",
+        date: p["作成日"]?.date?.start || "",
+        channel: p["チャネル"]?.select?.name || "",
+        feature: (p["関連機能"]?.multi_select || []).map(s => s.name).join("・"),
+      };
+    }).filter(v => v.title);
+    addLog(`${vocItems.length}件取得しました ✓`, "success");
+
+    addLog("Claude APIでデータを分析中...");
+    const analysis = await analyzeVOC(vocItems);
+    addLog("分析完了 ✓", "success");
+
+    addLog("既存のダッシュボードページを検索中...");
+    let pageId = null, isNew = true;
+    try {
+      const searchRes = await notion(token, "POST", "/v1/search", {
+        query: "VOC分析ダッシュボード",
+        filter: { value: "page", property: "object" }
+      });
+      const found = (searchRes.results || []).find(p => {
+        const t = p.properties?.title?.title || p.properties?.["タイトル"]?.title || [];
+        return t.map(x => x.plain_text).join("") === "VOC分析ダッシュボード";
+      });
+      if (found) { pageId = found.id; isNew = false; addLog("既存ページを発見 → 上書き更新 ✓", "success"); }
+    } catch(e) {}
+
+    if (isNew) {
+      addLog("新規ページを作成中...");
+      const newPage = await notion(token, "POST", "/v1/pages", {
+        parent: { type: "workspace", workspace: true },
+        icon: { emoji: "📊" },
+        properties: { title: [{ type: "text", text: { content: "VOC分析ダッシュボード" } }] }
+      });
+      pageId = newPage.id;
+      addLog("ページを作成しました ✓", "success");
+    } else {
+      addLog("既存コンテンツをクリア中...");
+      const children = await notion(token, "GET", `/v1/blocks/${pageId}/children`);
+      for (const block of children.results || []) {
+        try { await notion(token, "DELETE", `/v1/blocks/${block.id}`); } catch(e) {}
+      }
+      addLog("クリア完了 ✓", "success");
+    }
+
+    addLog("Notionページにコンテンツを書き込み中...");
+    const now = new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
+    const blocks = buildBlocks(analysis, vocItems, now);
+    for (let i = 0; i < blocks.length; i += 95) {
+      await notion(token, "PATCH", `/v1/blocks/${pageId}/children`, { children: blocks.slice(i, i + 95) });
+    }
+    addLog(`${blocks.length}ブロックを書き込みました ✓`, "success");
+
+    const url = `https://www.notion.so/${pageId.replace(/-/g, "")}`;
+    addLog("✅ 完了！", "success");
+
+    resultEl.className = "result result-success";
+    resultEl.innerHTML = `
+      <div><div class="result-title">更新完了！</div><div class="result-sub">Notionページが最新データで更新されました</div></div>
+      <a href="${url}" target="_blank" class="open-btn">Notionで開く →</a>
+    `;
+    resultEl.style.display = "flex";
+
+  } catch(e) {
+    addLog(`エラー: ${e.message}`, "error");
+    resultEl.className = "result result-error";
+    resultEl.innerHTML = `<div><div class="result-title">エラーが発生しました</div><div class="result-sub">${e.message}</div></div>`;
+    resultEl.style.display = "block";
+  }
+
+  runBtn.disabled = false;
+  runBtn.innerHTML = '<span>🔄</span><span>Notionページを今すぐ更新</span>';
+}
+</script>
+</body>
+</html>
